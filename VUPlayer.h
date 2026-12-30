@@ -120,6 +120,9 @@ public:
 	// 'position' is -1 if the item does not match the playlist filter.
 	void OnPlaylistItemAdded( Playlist* playlist, const Playlist::Item& item, const int position );
 
+	// Called when 'items' have been added directly to the 'playlist' (e.g. from a CUE file), and the list control has already been refreshed.
+	void OnPlaylistItemsAddedDirectly( Playlist* playlist, const Playlist::Items& items );
+
 	// Called when an 'item' is removed from the 'playlist'.
 	void OnPlaylistItemRemoved( Playlist* playlist, const Playlist::Item& item );
 

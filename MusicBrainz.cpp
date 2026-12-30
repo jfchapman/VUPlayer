@@ -32,7 +32,7 @@ MusicBrainz::MusicBrainz( const HINSTANCE instance, const HWND hwnd ) :
 	m_QueryThread( CreateThread( NULL /*attributes*/, 0 /*stackSize*/, QueryThreadProc, this /*param*/, 0 /*flags*/, NULL /*threadId*/ ) ),
 	m_ActiveQuery( false )
 {
-	const int bufSize = 32;
+	const int bufSize = 64;
 	char agent[ bufSize ] = {};
 	LoadStringA( m_hInst, IDS_USERAGENT, agent, bufSize );
 	m_InternetSession = InternetOpenA( agent, INTERNET_OPEN_TYPE_PRECONFIG, nullptr /*proxy*/, nullptr /*proxyBypass*/, 0 /*flags*/ );
@@ -512,24 +512,51 @@ std::string MusicBrainz::LookupDisc( const std::string& discID, const std::strin
 			objectName << "&cdstubs=no";
 		}
 
-		const HINTERNET hRequest = HttpOpenRequestA( m_InternetConnectionMusicBrainz, nullptr /*verb*/, objectName.str().c_str(), nullptr /*version*/, nullptr /*referrer*/, acceptTypes, flags, 0 /*context*/ );
-		if ( nullptr != hRequest ) {
-			if ( HttpSendRequestA( hRequest, nullptr /*headers*/, 0 /*headersLength*/, nullptr /*optional*/, 0 /*optionalLength*/ ) ) {
-				DWORD bufferLength = 8;
-				std::vector<char> statusCode( bufferLength );
-				DWORD headerIndex = 0;
-				if ( HttpQueryInfoA( hRequest, HTTP_QUERY_STATUS_CODE, statusCode.data(), &bufferLength, &headerIndex ) && ( std::to_string( HTTP_STATUS_OK ) == statusCode.data() ) ) {
-					DWORD bytesAvailable = 0;
-					while ( InternetQueryDataAvailable( hRequest, &bytesAvailable, 0 /*flags*/, 0 /*context*/ ) && ( bytesAvailable > 0 ) ) {
-						DWORD bytesRead = 0;
-						std::vector<char> buffer( bytesAvailable );
-						if ( InternetReadFile( hRequest, buffer.data(), bytesAvailable, &bytesRead ) && ( bytesRead > 0 ) ) {
-							response += std::string( buffer.data(), bytesRead );
+		// The MusicBrainz server returns 503 (Service Unavailable) when it is throttling requests, so retry a few times after a delay.
+		constexpr int maxRetries = 3;
+		constexpr DWORD maxRetryDelaySeconds = 30;
+		for ( int attempt = 0; ; attempt++ ) {
+			DWORD statusCode = 0;
+			DWORD retryAfterSeconds = 0;
+
+			const HINTERNET hRequest = HttpOpenRequestA( m_InternetConnectionMusicBrainz, nullptr /*verb*/, objectName.str().c_str(), nullptr /*version*/, nullptr /*referrer*/, acceptTypes, flags, 0 /*context*/ );
+			if ( nullptr != hRequest ) {
+				if ( HttpSendRequestA( hRequest, nullptr /*headers*/, 0 /*headersLength*/, nullptr /*optional*/, 0 /*optionalLength*/ ) ) {
+					DWORD bufferLength = sizeof( statusCode );
+					DWORD headerIndex = 0;
+					if ( !HttpQueryInfoA( hRequest, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &statusCode, &bufferLength, &headerIndex ) ) {
+						statusCode = 0;
+					}
+					if ( HTTP_STATUS_OK == statusCode ) {
+						DWORD bytesAvailable = 0;
+						while ( InternetQueryDataAvailable( hRequest, &bytesAvailable, 0 /*flags*/, 0 /*context*/ ) && ( bytesAvailable > 0 ) ) {
+							DWORD bytesRead = 0;
+							std::vector<char> buffer( bytesAvailable );
+							if ( InternetReadFile( hRequest, buffer.data(), bytesAvailable, &bytesRead ) && ( bytesRead > 0 ) ) {
+								response += std::string( buffer.data(), bytesRead );
+							}
+						}
+					} else if ( HTTP_STATUS_SERVICE_UNAVAIL == statusCode ) {
+						// Retry-After is either a number of seconds or an HTTP date, only the former is handled.
+						char retryAfter[ 64 ] = {};
+						bufferLength = sizeof( retryAfter ) - 1;
+						headerIndex = 0;
+						if ( HttpQueryInfoA( hRequest, HTTP_QUERY_RETRY_AFTER, retryAfter, &bufferLength, &headerIndex ) ) {
+							retryAfterSeconds = strtoul( retryAfter, nullptr, 10 );
 						}
 					}
 				}
+				InternetCloseHandle( hRequest );
 			}
-			InternetCloseHandle( hRequest );
+
+			if ( ( HTTP_STATUS_SERVICE_UNAVAIL != statusCode ) || ( attempt >= maxRetries ) ) {
+				break;
+			}
+
+			const DWORD delaySeconds = ( retryAfterSeconds > 0 ) ? std::min( retryAfterSeconds, maxRetryDelaySeconds ) : ( 2u << attempt );
+			if ( WAIT_OBJECT_0 == WaitForSingleObject( m_StopEvent, delaySeconds * 1000 ) ) {
+				break;
+			}
 		}
 	}
 	return response;
@@ -540,7 +567,7 @@ std::vector<unsigned char> MusicBrainz::LookupCoverArt( const std::string& relea
 	std::vector<unsigned char> response;
 	if ( ( nullptr != m_InternetConnectionCoverArtArchive ) && !releaseID.empty() ) {
 		static const bool stubs = false;
-		const char* acceptTypes[] = { "image/jpeg", "image/png", "image/bmp", "image/gif", "image/tiff", "image/webp", nullptr };
+		const char* acceptTypes[] = { "image/jpeg", "image/png", "image/bmp", "image/gif", "image/tiff", "image/webp", "image/avif", nullptr };
 		const DWORD flags = INTERNET_FLAG_SECURE | INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE;
 		std::stringstream objectName;
 		objectName << s_CoverArtArchiveAPI;

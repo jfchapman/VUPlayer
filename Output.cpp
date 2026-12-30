@@ -89,9 +89,12 @@ DWORD CALLBACK Output::WasapiProc( void *buffer, DWORD length, void *user )
 	Output* output = static_cast<Output*>( user );
 	if ( nullptr != output ) {
 		if ( output->m_WASAPIPaused ) {
+			// Output silence while paused. The silence must be returned as data written, otherwise in timer (non-event) mode
+			// nothing is written to the device, and an exclusive mode device then repeatedly plays the stale contents of its buffer.
 			float* sampleBuffer = static_cast<float*>( buffer );
 			if ( nullptr != sampleBuffer ) {
-				std::fill( sampleBuffer, sampleBuffer + length / 4, 0.0f );
+				std::fill( sampleBuffer, sampleBuffer + length / sizeof( float ), 0.0f );
+				bytesRead = length;
 			}
 		} else {
 			bytesRead = BASS_ChannelGetData( output->m_MixerStream, buffer, length );
@@ -1489,7 +1492,7 @@ void Output::InitialiseOutput()
 	}
 
 	if ( success ) {
-		const int bufSize = 32;
+		const int bufSize = 64;
 		WCHAR buffer[ bufSize ] = {};
 		LoadString( m_hInst, IDS_USERAGENT, buffer, bufSize );
 		const std::wstring userAgent( buffer );

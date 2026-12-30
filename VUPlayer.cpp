@@ -121,6 +121,9 @@ VUPlayer::VUPlayer( const HINSTANCE instance, const HWND hwnd, const std::list<s
 {
 	s_VUPlayer = this;
 
+	// Start disc monitoring only now, as the disc scanning thread calls back into this object (via VUPlayer::Get).
+	m_DiscManager.Start();
+
 	m_MediaControls.Enable( m_Settings.GetMediaControls() );
 
 	// The dark mode preference was applied before the child windows were created (so they have loaded the correct colours),
@@ -667,6 +670,20 @@ void VUPlayer::OnPlaylistItemAdded( Playlist* playlist, const Playlist::Item& it
 			}
 		}
 
+		m_Status.Update( playlist );
+	}
+}
+
+void VUPlayer::OnPlaylistItemsAddedDirectly( Playlist* playlist, const Playlist::Items& items )
+{
+	if ( nullptr != playlist ) {
+		if ( Playlist::Type::All != playlist->GetType() ) {
+			if ( const Playlist::Ptr playlistAll = m_Tree.GetPlaylistAll(); playlistAll ) {
+				for ( const auto& item : items ) {
+					playlistAll->AddPending( item.Info );
+				}
+			}
+		}
 		m_Status.Update( playlist );
 	}
 }

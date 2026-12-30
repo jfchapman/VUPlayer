@@ -474,6 +474,8 @@ void DlgTrackInfo::OnExportArtwork( HWND hwnd )
 				fileExt = L"tiff";
 			} else if ( "image/webp" == mimeType ) {
 				fileExt = L"webp";
+			} else if ( "image/avif" == mimeType ) {
+				fileExt = L"avif";
 			}
 
 			WCHAR title[ MAX_PATH ] = {};

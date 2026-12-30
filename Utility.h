@@ -367,17 +367,20 @@ T StripQuotes( const T& str )
 // 'colours' - out, number of colours (for palette indexed images).
 void GetImageInformation( const std::string& image, std::string& mimeType, int& width, int& height, int& depth, int& colours );
 
-// Converts 'image' to a base64 encoded form, converting non-PNG/JPG/GIF/WebP images to PNG format.
+// Converts 'image' to a base64 encoded form, converting non-PNG/JPG/GIF/WebP/AVIF images to PNG format.
 std::string ConvertImage( const std::vector<BYTE>& image );
 
 // Returns whether 'image' is in WebP format.
 bool IsWebPImage( const std::vector<BYTE>& image );
 
-// Creates a bitmap from 'image', which can be in any format supported by GDI+, or WebP format.
+// Returns whether 'image' is in AVIF format.
+bool IsAVIFImage( const std::vector<BYTE>& image );
+
+// Creates a bitmap from 'image', which can be in any format supported by GDI+, or WebP or AVIF format.
 // Returns the bitmap, or nullptr if the image could not be decoded.
 std::unique_ptr<Gdiplus::Bitmap> CreateBitmapFromImage( const std::vector<BYTE>& image );
 
-// Creates a bitmap from the image file 'filename', which can be in any format supported by GDI+, or WebP format.
+// Creates a bitmap from the image file 'filename', which can be in any format supported by GDI+, or WebP or AVIF format.
 // Returns the bitmap, or nullptr if the image could not be loaded.
 std::unique_ptr<Gdiplus::Bitmap> CreateBitmapFromFile( const std::filesystem::path& filename );
 

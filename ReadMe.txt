@@ -1,4 +1,4 @@
-VUPlayer 4.25
+VUPlayer 4.26
 Copyright (c) 2026 James Chapman
 ------------------------------------------------------------------------------
 website: http://www.vuplayer.com
@@ -51,11 +51,27 @@ https://www.last.fm/
 JSON for Modern C++ is copyright (c) 2013-2026 Niels Lohmann
 https://github.com/nlohmann/json
 
+libwebp is copyright (c) 2010-2025 Google Inc.
+https://chromium.googlesource.com/webm/libwebp
+
+libavif is copyright (c) 2019-2024 Joe Drago and libavif authors
+https://github.com/AOMediaCodec/libavif
+
+libyuv (portions included in libavif) is copyright (c) 2011 The LibYuv Project Authors
+https://chromium.googlesource.com/libyuv/libyuv
+
+dav1d is copyright (c) 2018-2026 VideoLAN and dav1d authors
+https://code.videolan.org/videolan/dav1d
+
 This software uses SQLite, which is in the public domain
 https://www.sqlite.org/
 
 This software uses libraries from the FFmpeg project under the LGPLv2.1
 https://ffmpeg.org/
+
+This software uses the LAME MP3 encoder library under the LGPLv2
+Copyright (c) 1999-2011, The LAME Project
+https://lame.sourceforge.io/
 
 This software uses the libopenmpt library under the BSD-3-Clause License
 Copyright (c) 2004-2026, OpenMPT Project Developers and Contributors

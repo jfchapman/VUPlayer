@@ -15,6 +15,10 @@ DiscManager::DiscManager( const HINSTANCE instance, const HWND hwnd, Library& li
 	m_hWnd( hwnd )
 {
 	handlers.AddHandler( Handler::Ptr( new HandlerCDDA( m_hInst, *this ) ) );
+}
+
+void DiscManager::Start()
+{
 	StartUpdateThread();
 }
 

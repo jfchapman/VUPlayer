@@ -463,12 +463,25 @@ void WndList::AddFileToPlaylist( const std::wstring& filename )
 			m_Playlist->AddPlaylist( filename );
 			const auto currentItems = m_Playlist->GetItems();
 			if ( currentItems.size() != previousItems.size() ) {
+				std::set<long> previousIDs;
+				for ( const auto& item : previousItems ) {
+					previousIDs.insert( item.ID );
+				}
+				Playlist::Items addedItems;
 				for ( const auto& item : currentItems ) {
 					if ( auto it = m_FilenameToIDs.insert( FilenameToIDs::value_type( std::tie( item.Info.GetFilename(), item.Info.GetCueStart(), item.Info.GetCueEnd() ), {} ) ).first; m_FilenameToIDs.end() != it ) {
 						it->second.insert( item.ID );
 					}
+					if ( previousIDs.end() == previousIDs.find( item.ID ) ) {
+						addedItems.push_back( item );
+					}
 				}
 				RefreshPlaylist();
+
+				// Let the application know about the added items (to update the status bar, and the 'All Tracks' playlist).
+				if ( VUPlayer* vuplayer = VUPlayer::Get(); nullptr != vuplayer ) {
+					vuplayer->OnPlaylistItemsAddedDirectly( m_Playlist.get(), addedItems );
+				}
 			}
 		} else {
 			m_Playlist->AddPending( MediaInfo::ExtractCues( filename ) );

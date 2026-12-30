@@ -16,6 +16,8 @@
 #ifndef _CONSOLE
 #include "webp/decode.h"
 #include "webp/demux.h"
+
+#include "avif/avif.h"
 #endif
 
 #include <array>
@@ -829,7 +831,7 @@ std::filesystem::path ChooseArtwork( const HINSTANCE instance, const HWND hwnd, 
 	WCHAR filterAll[ MAX_PATH ] = {};
 	LoadString( instance, IDS_CHOOSE_FILTERALL, filterAll, MAX_PATH );
 	const FileFilters filters = {
-		{ filterImages, L"*.bmp;*.jpg;*.jpeg;*.png;*.gif;*.tiff;*.tif;*.webp" },
+		{ filterImages, L"*.bmp;*.jpg;*.jpeg;*.png;*.gif;*.tiff;*.tif;*.webp;*.avif" },
 		{ filterAll, L"*.*" }
 	};
 	return ChooseFileToOpen( hwnd, title, filters, initialFolder );
@@ -1195,6 +1197,76 @@ static std::unique_ptr<Gdiplus::Bitmap> DecodeWebPImage( const std::vector<BYTE>
 	return bitmap;
 }
 
+// Destroys an AVIF decoder.
+struct AVIFDecoderDeleter
+{
+	void operator()( avifDecoder* decoder ) const
+	{
+		avifDecoderDestroy( decoder );
+	}
+};
+
+// AVIF decoder pointer.
+using AVIFDecoderPtr = std::unique_ptr<avifDecoder, AVIFDecoderDeleter>;
+
+// Creates a decoder for the AVIF 'image', and parses the image header (which provides the image dimensions, bit depth & whether there is an alpha channel).
+// Note that the 'image' must outlive the decoder.
+// Returns the decoder, or nullptr if the image header could not be parsed.
+static AVIFDecoderPtr CreateAVIFDecoder( const std::vector<BYTE>& image )
+{
+	AVIFDecoderPtr decoder( avifDecoderCreate() );
+	if ( decoder ) {
+		// Be lenient about minor specification violations, as embedded artwork can come from anywhere.
+		decoder->strictFlags = AVIF_STRICT_DISABLED;
+		if ( ( AVIF_RESULT_OK != avifDecoderSetIOMemory( decoder.get(), image.data(), image.size() ) ) || ( AVIF_RESULT_OK != avifDecoderParse( decoder.get() ) ) || ( nullptr == decoder->image ) ) {
+			decoder.reset();
+		}
+	}
+	return decoder;
+}
+
+// Decodes the AVIF 'image' to a 32bpp ARGB bitmap (using the first frame of an image sequence).
+// Returns the bitmap, or nullptr if the image could not be decoded.
+static std::unique_ptr<Gdiplus::Bitmap> DecodeAVIFImage( const std::vector<BYTE>& image )
+{
+	std::unique_ptr<Gdiplus::Bitmap> bitmap;
+	if ( const AVIFDecoderPtr decoder = CreateAVIFDecoder( image ); decoder && ( AVIF_RESULT_OK == avifDecoderNextImage( decoder.get() ) ) ) {
+		const avifImage* avif = decoder->image;
+		if ( ( nullptr != avif ) && ( avif->width > 0 ) && ( avif->height > 0 ) && ( avif->width <= INT_MAX ) && ( avif->height <= INT_MAX ) ) {
+			try {
+				const INT width = static_cast<INT>( avif->width );
+				const INT height = static_cast<INT>( avif->height );
+				bitmap = std::make_unique<Gdiplus::Bitmap>( width, height, PixelFormat32bppARGB );
+				Gdiplus::Rect rect( 0 /*x*/, 0 /*y*/, width, height );
+				Gdiplus::BitmapData bitmapData = {};
+				if ( ( Gdiplus::Ok == bitmap->GetLastStatus() ) && ( Gdiplus::Ok == bitmap->LockBits( &rect, Gdiplus::ImageLockModeWrite, PixelFormat32bppARGB, &bitmapData ) ) ) {
+					// Non-premultiplied 8-bit BGRA has the same memory layout as GDI+ 32bpp ARGB, so convert directly into the bitmap
+					// (any higher bit depth is reduced to 8-bit, and the alpha channel is set to opaque if the image has none).
+					avifResult result = AVIF_RESULT_UNKNOWN_ERROR;
+					if ( bitmapData.Stride > 0 ) {
+						avifRGBImage rgb = {};
+						avifRGBImageSetDefaults( &rgb, avif );
+						rgb.format = AVIF_RGB_FORMAT_BGRA;
+						rgb.depth = 8;
+						rgb.pixels = static_cast<uint8_t*>( bitmapData.Scan0 );
+						rgb.rowBytes = static_cast<uint32_t>( bitmapData.Stride );
+						result = avifImageYUVToRGB( avif, &rgb );
+					}
+					bitmap->UnlockBits( &bitmapData );
+					if ( AVIF_RESULT_OK != result ) {
+						bitmap.reset();
+					}
+				} else {
+					bitmap.reset();
+				}
+			} catch ( ... ) {
+				bitmap.reset();
+			}
+		}
+	}
+	return bitmap;
+}
+
 void GetImageInformation( const std::string& image, std::string& mimeType, int& width, int& height, int& depth, int& colours )
 {
 	mimeType.clear();
@@ -1209,6 +1281,15 @@ void GetImageInformation( const std::string& image, std::string& mimeType, int& 
 			width = features.width;
 			height = features.height;
 			depth = features.has_alpha ? 32 : 24;
+		}
+		return;
+	}
+	if ( IsAVIFImage( imageBytes ) ) {
+		if ( const AVIFDecoderPtr decoder = CreateAVIFDecoder( imageBytes ); decoder ) {
+			mimeType = "image/avif";
+			width = static_cast<int>( decoder->image->width );
+			height = static_cast<int>( decoder->image->height );
+			depth = static_cast<int>( decoder->image->depth ) * ( decoder->alphaPresent ? 4 : 3 );
 		}
 		return;
 	}
@@ -1310,6 +1391,13 @@ std::string ConvertImage( const std::vector<BYTE>& imageBytes )
 		}
 		return encodedImage;
 	}
+	if ( IsAVIFImage( imageBytes ) ) {
+		// GDI+ does not support AVIF, so just check that the image header can be parsed, and keep it in its original format.
+		if ( CreateAVIFDecoder( imageBytes ) ) {
+			encodedImage = Base64Encode( imageBytes.data(), static_cast<int>( imageBytes.size() ) );
+		}
+		return encodedImage;
+	}
 	const ULONG imageSize = static_cast<ULONG>( imageBytes.size() );
 	if ( imageSize > 0 ) {
 		IStream* stream = nullptr;
@@ -1340,11 +1428,20 @@ bool IsWebPImage( const std::vector<BYTE>& image )
 	return ( image.size() >= 12 ) && ( 0 == memcmp( image.data(), "RIFF", 4 ) ) && ( 0 == memcmp( image.data() + 8, "WEBP", 4 ) );
 }
 
+bool IsAVIFImage( const std::vector<BYTE>& image )
+{
+	// ISO base media file, with a file type box that has an AVIF compatible brand.
+	const avifROData data = { image.data(), image.size() };
+	return !image.empty() && avifPeekCompatibleFileType( &data );
+}
+
 std::unique_ptr<Gdiplus::Bitmap> CreateBitmapFromImage( const std::vector<BYTE>& image )
 {
 	std::unique_ptr<Gdiplus::Bitmap> bitmap;
 	if ( IsWebPImage( image ) ) {
 		bitmap = DecodeWebPImage( image );
+	} else if ( IsAVIFImage( image ) ) {
+		bitmap = DecodeAVIFImage( image );
 	} else if ( !image.empty() ) {
 		IStream* stream = nullptr;
 		if ( SUCCEEDED( CreateStreamOnHGlobal( NULL /*hGlobal*/, TRUE /*deleteOnRelease*/, &stream ) ) ) {

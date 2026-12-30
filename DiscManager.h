@@ -23,6 +23,10 @@ public:
 
 	virtual ~DiscManager();
 
+	// Starts monitoring discs (performing an initial scan of the drives).
+	// This should only be called once the application is fully constructed, as the media update thread can call back into it.
+	void Start();
+
 	// Device change type.
 	enum class ChangeType { Added, Removed };
 

@@ -380,37 +380,44 @@ bool Library::GetFileInfo( const std::wstring& filename, long long& lastModified
 bool Library::GetDecoderInfo( MediaInfo& mediaInfo, const bool getTags )
 {
 	bool success = false;
-	if ( mediaInfo.GetCueStart() && m_LastCueFileInfo && ( mediaInfo.GetFilename() == m_LastCueFileInfo->GetFilename() ) ) {
+	std::optional<MediaInfo> lastCueFileInfo;
+	if ( mediaInfo.GetCueStart() ) {
+		std::lock_guard<std::mutex> lock( m_LastCueFileInfoMutex );
+		if ( m_LastCueFileInfo && ( mediaInfo.GetFilename() == m_LastCueFileInfo->GetFilename() ) ) {
+			lastCueFileInfo = m_LastCueFileInfo;
+		}
+	}
+	if ( lastCueFileInfo ) {
 		// Use previously cached information for the CUE file entry, rather than scanning the backing file again.
-		mediaInfo.SetFiletime( m_LastCueFileInfo->GetFiletime() );
-		mediaInfo.SetFilesize( m_LastCueFileInfo->GetFilesize( false /*applyCues*/ ) );
-		mediaInfo.SetDuration( m_LastCueFileInfo->GetDuration( false /*applyCues*/ ) );
-		mediaInfo.SetSampleRate( m_LastCueFileInfo->GetSampleRate() );
-		mediaInfo.SetChannels( m_LastCueFileInfo->GetChannels() );
-		mediaInfo.SetBitsPerSample( m_LastCueFileInfo->GetBitsPerSample() );
-		mediaInfo.SetBitrate( m_LastCueFileInfo->GetBitrate( false /*calculate*/ ) );
-		mediaInfo.SetGainTrack( m_LastCueFileInfo->GetGainTrack() );
-		mediaInfo.SetGainAlbum( m_LastCueFileInfo->GetGainAlbum() );
-		mediaInfo.SetVersion( m_LastCueFileInfo->GetVersion() );
-		mediaInfo.SetArtworkID( m_LastCueFileInfo->GetArtworkID( false /*checkFolder*/ ) );
+		mediaInfo.SetFiletime( lastCueFileInfo->GetFiletime() );
+		mediaInfo.SetFilesize( lastCueFileInfo->GetFilesize( false /*applyCues*/ ) );
+		mediaInfo.SetDuration( lastCueFileInfo->GetDuration( false /*applyCues*/ ) );
+		mediaInfo.SetSampleRate( lastCueFileInfo->GetSampleRate() );
+		mediaInfo.SetChannels( lastCueFileInfo->GetChannels() );
+		mediaInfo.SetBitsPerSample( lastCueFileInfo->GetBitsPerSample() );
+		mediaInfo.SetBitrate( lastCueFileInfo->GetBitrate( false /*calculate*/ ) );
+		mediaInfo.SetGainTrack( lastCueFileInfo->GetGainTrack() );
+		mediaInfo.SetGainAlbum( lastCueFileInfo->GetGainAlbum() );
+		mediaInfo.SetVersion( lastCueFileInfo->GetVersion() );
+		mediaInfo.SetArtworkID( lastCueFileInfo->GetArtworkID( false /*checkFolder*/ ) );
 		if ( mediaInfo.GetYear() <= 0 )
-			mediaInfo.SetYear( m_LastCueFileInfo->GetYear() );
+			mediaInfo.SetYear( lastCueFileInfo->GetYear() );
 		if ( mediaInfo.GetTitle().empty() )
-			mediaInfo.SetTitle( m_LastCueFileInfo->GetTitle() );
+			mediaInfo.SetTitle( lastCueFileInfo->GetTitle() );
 		if ( mediaInfo.GetArtist().empty() )
-			mediaInfo.SetArtist( m_LastCueFileInfo->GetArtist() );
+			mediaInfo.SetArtist( lastCueFileInfo->GetArtist() );
 		if ( mediaInfo.GetAlbum().empty() )
-			mediaInfo.SetAlbum( m_LastCueFileInfo->GetAlbum() );
+			mediaInfo.SetAlbum( lastCueFileInfo->GetAlbum() );
 		if ( mediaInfo.GetGenre().empty() )
-			mediaInfo.SetGenre( m_LastCueFileInfo->GetGenre() );
+			mediaInfo.SetGenre( lastCueFileInfo->GetGenre() );
 		if ( mediaInfo.GetComposer().empty() )
-			mediaInfo.SetComposer( m_LastCueFileInfo->GetComposer() );
+			mediaInfo.SetComposer( lastCueFileInfo->GetComposer() );
 		if ( mediaInfo.GetConductor().empty() )
-			mediaInfo.SetConductor( m_LastCueFileInfo->GetConductor() );
+			mediaInfo.SetConductor( lastCueFileInfo->GetConductor() );
 		if ( mediaInfo.GetPublisher().empty() )
-			mediaInfo.SetPublisher( m_LastCueFileInfo->GetPublisher() );
+			mediaInfo.SetPublisher( lastCueFileInfo->GetPublisher() );
 		if ( mediaInfo.GetComment().empty() )
-			mediaInfo.SetComment( m_LastCueFileInfo->GetComment() );
+			mediaInfo.SetComment( lastCueFileInfo->GetComment() );
 		success = true;
 	} else {
 		// Get the file information first, so that it is up to date even if a decoder cannot be opened (e.g. if the file is temporarily locked after writing tags).
@@ -460,6 +467,7 @@ bool Library::GetDecoderInfo( MediaInfo& mediaInfo, const bool getTags )
 			success = true;
 		}
 
+		std::lock_guard<std::mutex> lock( m_LastCueFileInfoMutex );
 		if ( stream && mediaInfo.GetCueStart() ) {
 			m_LastCueFileInfo = mediaInfo;
 		} else {

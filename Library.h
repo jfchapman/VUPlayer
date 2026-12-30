@@ -317,4 +317,7 @@ private:
 
 	// Media information for the last scanned CUE file entry (used for optimizing the opening of new CUE files).
 	std::optional<MediaInfo> m_LastCueFileInfo;
+
+	// Mutex for the last scanned CUE file entry (as media can be scanned from several threads).
+	std::mutex m_LastCueFileInfoMutex;
 };

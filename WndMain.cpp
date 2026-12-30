@@ -106,37 +106,68 @@ int APIENTRY wWinMain( _In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstanc
 		LocalFree( args );
 	}
 
-	// Limit application to a single instance
-	const HANDLE hMutex = CreateMutex( NULL /*attributes*/, FALSE /*initialOwner*/, g_szWindowClass );
-	if ( ( NULL != hMutex ) && ( ERROR_ALREADY_EXISTS == GetLastError() ) ) {
-		CloseHandle( hMutex );
-		const HWND existingWnd = FindWindow( g_szWindowClass, NULL /*windowName*/ );
-		if ( NULL != existingWnd ) {
-			if ( IsIconic( existingWnd ) ) {
-				ShowWindow( existingWnd, SW_RESTORE );
-			}
-			SetForegroundWindow( existingWnd );
+	// Limit application to a single instance.
+	// When several instances are launched in quick succession (e.g. opening a file while the application is still starting), the first instance might not yet have
+	// created its main window, or be ready to accept command line files, so keep retrying for a short while rather than discarding the files.
+	COPYDATASTRUCT copyData = {};
+	std::vector<WCHAR> copyBuffer;
+	if ( !cmdLineFiles.empty() ) {
+		copyData.dwData = VUPLAYER_COPYDATA;
+		for ( const auto& filename : cmdLineFiles ) {
+			copyData.cbData += static_cast<DWORD>( 1 + filename.size() );
+		}
+		copyData.cbData += 1;
+		copyBuffer.resize( copyData.cbData, 0 );
+		copyData.cbData *= sizeof( WCHAR );
+		copyData.lpData = copyBuffer.data();
+		WCHAR* destFilename = copyBuffer.data();
+		for ( const auto& srcFilename : cmdLineFiles ) {
+			wcscpy_s( destFilename, 1 + srcFilename.size(), srcFilename.c_str() );
+			destFilename += ( 1 + srcFilename.size() );
+		}
+	}
 
-			if ( !cmdLineFiles.empty() ) {
-				// Send command line filenames to the application.
-				COPYDATASTRUCT copyData = {};
-				copyData.dwData = VUPLAYER_COPYDATA;
-				for ( const auto& filename : cmdLineFiles ) {
-					copyData.cbData += static_cast<DWORD>( 1 + filename.size() );
+	constexpr ULONGLONG kExistingInstanceTimeout = 5000;
+	constexpr DWORD kExistingInstanceRetryInterval = 100;
+	constexpr UINT kCopyDataTimeout = 5000;
+	const ULONGLONG startTime = GetTickCount64();
+	bool existingActivated = false;
+	bool filesHandled = cmdLineFiles.empty();
+	HANDLE hMutex = NULL;
+	while ( true ) {
+		hMutex = CreateMutex( NULL /*attributes*/, FALSE /*initialOwner*/, g_szWindowClass );
+		if ( ( NULL == hMutex ) || ( ERROR_ALREADY_EXISTS != GetLastError() ) ) {
+			// This is the only instance (the mutex handle is kept open until the application exits).
+			break;
+		}
+		CloseHandle( hMutex );
+		hMutex = NULL;
+
+		if ( const HWND existingWnd = FindWindow( g_szWindowClass, NULL /*windowName*/ ); NULL != existingWnd ) {
+			if ( !existingActivated ) {
+				if ( IsIconic( existingWnd ) ) {
+					ShowWindow( existingWnd, SW_RESTORE );
 				}
-				copyData.cbData += 1;
-				std::vector<WCHAR> buffer( copyData.cbData, 0 );
-				copyData.cbData *= sizeof( WCHAR );
-				copyData.lpData = buffer.data();
-				WCHAR* destFilename = buffer.data();
-				for ( const auto& srcFilename : cmdLineFiles ) {
-					wcscpy_s( destFilename, 1 + srcFilename.size(), srcFilename.c_str() );
-					destFilename += ( 1 + srcFilename.size() );
+				SetForegroundWindow( existingWnd );
+				existingActivated = true;
+			}
+
+			if ( !filesHandled ) {
+				// The existing instance returns TRUE once it has accepted the files, and FALSE if it is still initialising.
+				DWORD_PTR result = FALSE;
+				if ( 0 == SendMessageTimeout( existingWnd, WM_COPYDATA, 0 /*wParam*/, reinterpret_cast<LPARAM>( &copyData ), SMTO_ABORTIFHUNG, kCopyDataTimeout, &result ) ) {
+					// The existing instance is not responding, so don't retry (it might yet process the message, and receive the files twice).
+					filesHandled = true;
+				} else if ( TRUE == result ) {
+					filesHandled = true;
 				}
-				SendMessage( existingWnd, WM_COPYDATA, 0 /*wParam*/, reinterpret_cast<LPARAM>( &copyData ) );
 			}
 		}
-		return FALSE;
+
+		if ( ( existingActivated && filesHandled ) || ( ( GetTickCount64() - startTime ) >= kExistingInstanceTimeout ) ) {
+			return FALSE;
+		}
+		Sleep( kExistingInstanceRetryInterval );
 	}
 
 	// Initialise dark mode support (this must happen before any windows are created).
@@ -428,6 +459,8 @@ LRESULT CALLBACK WndProc( HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam 
 						filename += ( 1 + wcslen( filename ) );
 					}
 					vuplayer->OnCommandLineFiles( filenames );
+					// Let the sending instance know that the files have been accepted.
+					return TRUE;
 				}
 			}
 			break;
